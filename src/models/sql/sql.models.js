@@ -53,7 +53,16 @@ async function getPatientClinicalData(patientId) {
 }
 async function listPatients(account) {
   let patientQuery = supabase.from('pacientes').select('id,nombre,fecha_nacimiento,diagnostico,tutor_id');
-  if (account.role === 'Tutor') patientQuery = patientQuery.eq('tutor_id', account.id);
+  let tutorAccountIds = [account.id];
+  if (account.role === 'Tutor') {
+    const { data: matchingProfiles, error: matchingProfilesError } = await supabase
+      .from('usuarios')
+      .select('id')
+      .eq('email', account.email);
+    if (matchingProfilesError) throw matchingProfilesError;
+    tutorAccountIds = [...new Set((matchingProfiles || []).map(profile => profile.id).concat(account.id))];
+    patientQuery = patientQuery.in('tutor_id', tutorAccountIds);
+  }
   if (account.role === 'Paciente') patientQuery = patientQuery.eq('id', account.patientId || -1);
   patientQuery = patientQuery.order('id', { ascending: true });
   const { data: patientRows, error: patientError } = await patientQuery;
@@ -85,14 +94,12 @@ async function listPatients(account) {
   return patients.data.map((patient) => {
     const stay = latestStayByPatient.get(String(patient.id));
     const stayStatus = String(stay?.estado || '').toLowerCase();
-    const status = /alta|finaliz|egres|inactiv/.test(stayStatus) ? 'Alta'
-      : /seguimiento/.test(stayStatus) ? 'En seguimiento'
-      : 'En tratamiento';
+    const status = /alta|finaliz|egres|inactiv/.test(stayStatus) ? 'Alta' : 'En tratamiento';
     return {
       id: patient.id,
       name: patient.nombre,
       dob: patient.fecha_nacimiento,
-      tutorId: patient.tutor_id,
+      tutorId: account.role === 'Tutor' ? account.id : patient.tutor_id,
       tutorName: tutorNames.get(String(patient.tutor_id)) || 'Tutor no registrado',
       status,
       addiction: patient.diagnostico || 'Sin diagnóstico registrado',
@@ -111,19 +118,52 @@ async function listTutors() {
   if (error) throw error;
   return data;
 }
+async function listSpecialists() {
+  const { data, error } = await supabase
+    .from('usuarios')
+    .select('id,nombre,email,telefono,rol')
+    .in('rol', ['Administrador', 'Médico', 'Psicólogo'])
+    .order('nombre', { ascending: true });
+  if (error) throw error;
+  return data.map((user) => ({
+    id: user.id, name: user.nombre, email: user.email, phone: user.telefono,
+    role: user.rol,
+    spec: user.rol === 'Médico' ? 'Personal médico' : user.rol === 'Psicólogo' ? 'Psicología clínica' : 'Dirección y administración',
+    shift: 'No definido'
+  }));
+}
 async function financialReport() {
-  const [contracts, payments] = await Promise.all([
+  const [contracts, payments, stays, patients, users] = await Promise.all([
     supabase.from('contratos').select('*').order('id', { ascending: false }),
-    supabase.from('cuotas').select('*')
+    supabase.from('cuotas').select('*'),
+    supabase.from('internamientos').select('id,paciente_id'),
+    supabase.from('pacientes').select('id,nombre,tutor_id'),
+    supabase.from('usuarios').select('id,nombre')
   ]);
   if (contracts.error) throw contracts.error;
   if (payments.error) throw payments.error;
+  if (stays.error) throw stays.error;
+  if (patients.error) throw patients.error;
+  if (users.error) throw users.error;
+  const stayById = new Map(stays.data.map((stay) => [String(stay.id), stay]));
+  const patientById = new Map(patients.data.map((patient) => [String(patient.id), patient]));
+  const userById = new Map(users.data.map((user) => [String(user.id), user]));
   return contracts.data.map((contract) => {
     const related = payments.data.filter((payment) => payment.contrato_id === contract.id);
     const totalPagado = related.filter((payment) => payment.estado === 'pagada').reduce((sum, payment) => sum + Number(payment.monto || 0), 0);
     const saldoPendiente = related.filter((payment) => payment.estado !== 'pagada').reduce((sum, payment) => sum + Number(payment.monto || 0), 0);
-    return { ...contract, total_pagado: totalPagado, saldo_pendiente: saldoPendiente };
+    const stay = stayById.get(String(contract.internamiento_id));
+    const patient = patientById.get(String(stay?.paciente_id));
+    const tutor = userById.get(String(patient?.tutor_id));
+    return {
+      ...contract,
+      total_pagado: totalPagado,
+      saldo_pendiente: saldoPendiente,
+      paciente: patient ? { id: patient.id, nombre: patient.nombre } : null,
+      tutor: tutor ? { id: tutor.id, nombre: tutor.nombre } : null,
+      cuotas: related
+    };
   });
 }
 
-module.exports = { createStayContractPayment, getPatientClinicalData, listPatients, listTutors, dischargePatient, financialReport };
+module.exports = { createStayContractPayment, getPatientClinicalData, listPatients, listTutors, listSpecialists, dischargePatient, financialReport };

@@ -1,5 +1,6 @@
 const { ClinicalRecord, EvolutionLog } = require('../../models/nosql/clinical.models');
 const sql = require('../../models/sql/sql.models');
+const { supabase } = require('../../config/db.postgres');
 
 function mongoUnavailable() {
   const error = new Error('MongoDB no está conectado');
@@ -31,7 +32,15 @@ async function getTimeline(req, res, next) {
     const account = req.account;
     const isClinicalStaff = ['Administrador', 'M\u00e9dico', 'Psic\u00f3logo'].includes(account.role);
     const ownsPatient = account.role === 'Paciente' && String(account.patientId) === String(patient.id);
-    const isTutor = account.role === 'Tutor' && String(account.id) === String(patient.tutor_id);
+    let isTutor = account.role === 'Tutor' && String(account.id) === String(patient.tutor_id);
+    if (account.role === 'Tutor' && !isTutor) {
+      const { data: matchingProfiles, error: matchingProfilesError } = await supabase
+        .from('usuarios')
+        .select('id')
+        .eq('email', account.email);
+      if (matchingProfilesError) throw matchingProfilesError;
+      isTutor = (matchingProfiles || []).some(profile => String(profile.id) === String(patient.tutor_id));
+    }
     if (!isClinicalStaff && !ownsPatient && !isTutor) {
       return res.status(403).json({ error: 'No tienes acceso a este expediente.' });
     }

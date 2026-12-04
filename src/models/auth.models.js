@@ -31,14 +31,14 @@ async function createAccount({ name, email, phone, password, role, patientId, bi
   const normalized = normalizeRole(role);
   const canonicalRole = allowedRoles.get(normalized);
   if (!canonicalRole) throw accountError('Tipo de cuenta no permitido.');
-  if (canonicalRole === 'Administrador') {
+  if (['Administrador', 'Médico', 'Psicólogo'].includes(canonicalRole)) {
     const expectedCode = process.env.ADMIN_REGISTRATION_CODE || '';
     const suppliedCode = String(adminCode || '');
     const suppliedBytes = Buffer.from(suppliedCode);
     const expectedBytes = Buffer.from(expectedCode);
     const matches = expectedBytes.length > 0 && suppliedBytes.length === expectedBytes.length
       && crypto.timingSafeEqual(suppliedBytes, expectedBytes);
-    if (!matches) throw accountError('El alta de administradores requiere el código de configuración de la clínica.', 403);
+    if (!matches) throw accountError('El alta de personal requiere el código de configuración de la clínica.', 403);
   }
   const cleanEmail = String(email || '').trim().toLowerCase();
   if (!cleanEmail || !password || password.length < 8) {

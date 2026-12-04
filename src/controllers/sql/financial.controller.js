@@ -16,8 +16,11 @@ async function getPatients(req, res, next) {
 async function getTutors(req, res, next) {
   try { res.json({ data: await sql.listTutors() }); } catch (error) { next(error); }
 }
+async function getSpecialists(req, res, next) {
+  try { res.json({ data: await sql.listSpecialists() }); } catch (error) { next(error); }
+}
 async function getFinancialReport(req, res, next) {
   try { res.json({ data: await sql.financialReport() }); } catch (error) { next(error); }
 }
 
-module.exports = { createAdmission, dischargePatient, getPatients, getTutors, getFinancialReport };
+module.exports = { createAdmission, dischargePatient, getPatients, getTutors, getSpecialists, getFinancialReport };
